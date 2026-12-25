@@ -94,6 +94,16 @@ class VideoTouchDelegate(private val player: VideoPlayerActivity,
     private var lastMove: Long = 0
     private var savedRate: Float = 1f
 
+    private val fastPlayRunnable = Runnable {
+        if (touchAction == TOUCH_NONE && player.service != null) {
+            savedRate = player.service!!.rate
+            player.service?.setRate(org.videolan.tools.Settings.fastplaySpeed, false)
+            showFastPlay()
+            player.overlayDelegate.hideOverlay(fromUser = true)
+            touchAction = TOUCH_FASTPLAY
+        }
+    }
+
     //Seek
     private var nbTimesTaped = 0
     private var lastSeekWasForward = true
@@ -140,6 +150,7 @@ class VideoTouchDelegate(private val player: VideoPlayerActivity,
         // coef is the gradient's move to determine a neutral zone
         when {
             player.isPlaylistVisible -> {
+                cancelFastPlay()
                 touchAction = TOUCH_IGNORE
                 player.overlayDelegate.togglePlaylist()
                 return true
@@ -148,6 +159,7 @@ class VideoTouchDelegate(private val player: VideoPlayerActivity,
                 if (!player.isLocked && touchAction != TOUCH_FASTPLAY) {
                     scaleGestureDetector.onTouchEvent(event)
                     if (scaleGestureDetector.isInProgress) {
+                        handler.removeCallbacks(fastPlayRunnable)
                         touchAction = TOUCH_IGNORE
                         return true
                     }
@@ -184,25 +196,12 @@ class VideoTouchDelegate(private val player: VideoPlayerActivity,
                         initInAllowedBounds = isInAllowedBounds(initTouchX, initTouchY)
                         touchY = initTouchY
                         player.initAudioVolume()
-                        if (touchAction == TOUCH_FASTPLAY) {
-                            player.overlayDelegate.hideOverlay(false)
-                            player.service?.setRate(savedRate, false)
-                            player.overlayDelegate.hideInfo()
-                        }
+                        cancelFastPlay()
                         touchAction = TOUCH_NONE
                         // Seek
                         touchX = event.x
                         // Mouse events for the core
                         player.sendMouseEvent(MotionEvent.ACTION_DOWN, xTouch, yTouch)
-                        val fastPlayRunnable = Runnable {
-                            if (touchAction == TOUCH_NONE && player.service != null) {
-                                savedRate = player.service!!.rate
-                                player.service?.setRate(org.videolan.tools.Settings.fastplaySpeed, false)
-                                showFastPlay()
-                                player.overlayDelegate.hideOverlay(fromUser = true)
-                                touchAction = TOUCH_FASTPLAY
-                            }
-                        }
                         if (touchControls and TOUCH_FLAG_FASTPLAY != 0 && isInAllowedBounds(touchX, touchY))
                             handler.postDelayed(fastPlayRunnable, 250)
                     }
@@ -240,13 +239,18 @@ class VideoTouchDelegate(private val player: VideoPlayerActivity,
                             player.updateViewpoint(yaw, pitch, 0f)
                         }
                     }
+                    MotionEvent.ACTION_CANCEL -> {
+                        cancelFastPlay()
+                        touchX = -1f
+                        touchY = -1f
+                        touchAction = TOUCH_NONE
+                        return true
+                    }
                     MotionEvent.ACTION_UP -> {
                         // FastPlay
-                        if (touchAction == TOUCH_FASTPLAY) {
-                            player.overlayDelegate.hideOverlay(false)
-                            player.service?.setRate(savedRate, false)
-                            hideFastplay()
-                            touchAction = TOUCH_NONE
+                        val wasFastPlay = touchAction == TOUCH_FASTPLAY
+                        cancelFastPlay()
+                        if (wasFastPlay) {
                             return true
                         }
                         if ((touchControls and TOUCH_FLAG_SCREENSHOT == TOUCH_FLAG_SCREENSHOT) && touchAction == TOUCH_SCREENSHOT) {
@@ -581,6 +585,16 @@ class VideoTouchDelegate(private val player: VideoPlayerActivity,
         fastPlayAnimatorSet = AnimatorSet()
         fastPlayAnimatorSet.playTogether(firstImageAnim, secondImageAnim)
         fastPlayAnimatorSet.start()
+    }
+
+    private fun cancelFastPlay() {
+        handler.removeCallbacks(fastPlayRunnable)
+        if (touchAction == TOUCH_FASTPLAY) {
+            player.overlayDelegate.hideOverlay(false)
+            player.service?.setRate(savedRate, false)
+            hideFastplay()
+            touchAction = TOUCH_NONE
+        }
     }
 
     /**
